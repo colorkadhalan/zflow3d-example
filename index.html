@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>model</title>
+<meta property="og:title" content="model" />
+<meta property="og:description" content="Interactive 3D model viewer" />
+<meta property="og:image" content="thumbnail.png" />
+<style>
+  html,body{margin:0;height:100%;background:#1b1c1f;overflow:hidden}
+  #c{width:100vw;height:100vh;display:block}
+  #bar{position:absolute;bottom:0;left:0;height:4px;width:0;background:#4f8cff;transition:width .2s}
+  #hint{position:absolute;top:12px;left:50%;transform:translateX(-50%);color:#c8c9cc;
+    font:13px/1.4 "Saira",system-ui,sans-serif;background:rgba(0,0,0,.45);
+    padding:6px 12px;border-radius:999px;pointer-events:none}
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.184.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/",
+    "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.39.1/build/index.js"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="bar"></div>
+<div id="hint">drag to rotate · scroll to zoom · F = fullscreen · P = pause</div>
+<button id="play" style="display:none;position:absolute;bottom:18px;left:50%;transform:translateX(-50%);padding:10px 18px;border:0;border-radius:999px;background:#4f8cff;color:#fff;font:14px "Saira",system-ui;cursor:pointer">▶ Walkthrough</button>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EffectComposer, RenderPass, EffectPass, BloomEffect, ChromaticAberrationEffect, VignetteEffect, Effect } from 'postprocessing';
+
+// Animated film grain as a postprocessing Effect — the same shader the editor uses.
+// 'time' is supplied by the composer automatically, so the noise animates.
+const grainFrag = [
+  'uniform float intensity;',
+  'float rand(vec2 co){ return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }',
+  'void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {',
+  '  float n = rand(uv + vec2(fract(time * 0.5), fract(time * 0.85))) - 0.5;',
+  '  outputColor = vec4(inputColor.rgb + n * intensity, inputColor.a);',
+  '}',
+].join('\n');
+class GrainEffect extends Effect {
+  constructor(intensity) {
+    super('GrainEffect', grainFrag, { uniforms: new Map([['intensity', new THREE.Uniform(intensity)]]) });
+  }
+}
+
+async function main() {
+  const settings = await fetch('./settings.json').then((r) => r.json()).catch(() => ({}));
+  const get = (path, dflt) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), settings) ?? dflt;
+
+  const canvas = document.getElementById('c');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // The editor (postprocessing) renders without renderer tone mapping; match it.
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  const scene = new THREE.Scene();
+  const bgMode = get('environment.background.mode', 'color');
+  if (bgMode === 'color') scene.background = new THREE.Color(get('environment.background.color', '#1b1c1f'));
+
+  // Same HDRI presets the editor (drei) uses, so lighting/bloom match the preview.
+  const PRESET_HDR = {
+    studio: 'studio_small_03_1k.hdr', city: 'potsdamer_platz_1k.hdr',
+    sunset: 'venice_sunset_1k.hdr', warehouse: 'empty_warehouse_01_1k.hdr',
+    dawn: 'kiara_1_dawn_1k.hdr', night: 'dikhololo_night_1k.hdr',
+    apartment: 'lebombo_1k.hdr', forest: 'forest_slope_1k.hdr',
+    lobby: 'st_fagans_interior_1k.hdr', park: 'rooitou_park_1k.hdr',
+  };
+  const preset = get('environment.preset', 'studio');
+  if (preset !== 'none') {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    try {
+      const url = 'https://raw.githack.com/pmndrs/drei-assets/456060a26bbeb8fdf79326f224b6d99b8bcce736/hdri/' + (PRESET_HDR[preset] || PRESET_HDR.studio);
+      const hdr = await new RGBELoader().loadAsync(url);
+      hdr.mapping = THREE.EquirectangularReflectionMapping;
+      scene.environment = pmrem.fromEquirectangular(hdr).texture;
+      if (bgMode === 'hdri') scene.background = hdr;
+    } catch (err) {
+      scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    }
+    if ('environmentIntensity' in scene) scene.environmentIntensity = get('environment.intensity', 1.0);
+  }
+
+  scene.add(new THREE.AmbientLight(0xffffff, get('lights.ambientIntensity', 0.3)));
+  if (get('lights.key.enabled', true)) {
+    const az = THREE.MathUtils.degToRad(get('lights.key.azimuth', 45));
+    const el = THREE.MathUtils.degToRad(get('lights.key.elevation', 60));
+    const key = new THREE.DirectionalLight(get('lights.key.color', '#ffffff'), get('lights.key.intensity', 1.0));
+    const r = 5;
+    key.position.set(r*Math.cos(el)*Math.cos(az), r*Math.sin(el), r*Math.cos(el)*Math.sin(az));
+    scene.add(key);
+  }
+
+  const camera = new THREE.PerspectiveCamera(get('camera.fov', 45), innerWidth/innerHeight, 0.01, 5000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.autoRotate = get('camera.autoRotate', true);
+  controls.autoRotateSpeed = get('camera.autoRotateSpeed', 1.0);
+
+  const draco = new DRACOLoader(); draco.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
+  const ktx2 = new KTX2Loader(); ktx2.setTranscoderPath('https://cdn.jsdelivr.net/gh/pmndrs/drei-assets/basis/').detectSupport(renderer);
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco); loader.setKTX2Loader(ktx2); loader.setMeshoptDecoder(MeshoptDecoder);
+
+  const bar = document.getElementById('bar');
+  const modelName = get('model', 'model.glb');
+  const gltf = await loader.loadAsync('./' + modelName, (e) => {
+    if (e.lengthComputable) bar.style.width = (e.loaded/e.total*100) + '%';
+  });
+  bar.style.width = '0';
+  const root = gltf.scene;
+
+  // Apply material overrides (also baked into GLB, applied here for parity safety).
+  const overrides = get('materials', {});
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach((m) => {
+      const ov = m && overrides[m.name];
+      if (!ov) return;
+      if (ov.color && m.color) m.color.set(ov.color);
+      if (ov.metalness !== undefined && 'metalness' in m) m.metalness = ov.metalness;
+      if (ov.roughness !== undefined && 'roughness' in m) m.roughness = ov.roughness;
+      if (ov.emissive && m.emissive) m.emissive.set(ov.emissive);
+      if (ov.emissiveIntensity !== undefined && 'emissiveIntensity' in m) m.emissiveIntensity = ov.emissiveIntensity;
+    });
+  });
+
+  // Apply model transform (position / rotation / scale / pivot from settings).
+  // Two-group wrap mirrors the studio's <group transform><group -pivot>model</group></group>
+  // so the exported viewer renders the model at the exact world-space location the
+  // walkthrough waypoints were authored against. Skipping pivot (or the whole transform)
+  // here shifts the model away from the curve and shows up as a wrong camera height.
+  const tr = get('transform', { position: [0,0,0], rotation: [0,0,0], scale: [1,1,1], pivot: [0,0,0] });
+  const pv = tr.pivot || [0,0,0];
+  const pivotGroup = new THREE.Group();
+  pivotGroup.position.set(-pv[0], -pv[1], -pv[2]);
+  pivotGroup.add(root);
+  const xformGroup = new THREE.Group();
+  xformGroup.position.set(tr.position[0], tr.position[1], tr.position[2]);
+  xformGroup.rotation.set(
+    THREE.MathUtils.degToRad(tr.rotation[0]),
+    THREE.MathUtils.degToRad(tr.rotation[1]),
+    THREE.MathUtils.degToRad(tr.rotation[2]),
+  );
+  xformGroup.scale.set(tr.scale[0], tr.scale[1], tr.scale[2]);
+  xformGroup.add(pivotGroup);
+  scene.add(xformGroup);
+
+  // Frame the model.
+  xformGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(xformGroup);
+  const size = box.getSize(new THREE.Vector3()).length();
+  const center = box.getCenter(new THREE.Vector3());
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(size*0.5, size*0.35, size*0.6));
+  camera.near = size/100; camera.far = size*10; camera.updateProjectionMatrix();
+
+  // Post-processing — same library/effects/params as the editor for a matching look.
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 8 });
+  composer.addPass(new RenderPass(scene, camera));
+  const fx = [];
+  if (get('postfx.bloom.enabled', true)) {
+    fx.push(new BloomEffect({
+      intensity: get('postfx.bloom.intensity', 0.5),
+      luminanceThreshold: get('postfx.bloom.threshold', 0.85),
+      luminanceSmoothing: 0.2,
+      radius: get('postfx.bloom.radius', 0.4),
+      mipmapBlur: true,
+    }));
+  }
+  if (get('postfx.chromaticAberration.enabled', false)) {
+    const o = get('postfx.chromaticAberration.offset', 0.002);
+    fx.push(new ChromaticAberrationEffect({ offset: new THREE.Vector2(o, o) }));
+  }
+  if (get('postfx.vignette.enabled', false)) {
+    fx.push(new VignetteEffect({ darkness: get('postfx.vignette.darkness', 0.5), offset: get('postfx.vignette.offset', 0.3) }));
+  }
+  if (get('postfx.grain.enabled', false)) fx.push(new GrainEffect(get('postfx.grain.intensity', 0.12)));
+  if (fx.length) composer.addPass(new EffectPass(camera, ...fx));
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
+  });
+
+  // Walkthrough playback.
+  const wt = get('walkthrough', {});
+  // Shape-guard legacy Vec3 tuples vs new Waypoint objects.
+  const wpRaw = (wt.points || []).map((p) => (Array.isArray(p) ? { position: p } : p));
+  // Raw floor positions; eye height applied per-segment at playback time.
+  const wpts = wpRaw.map((wp) => { const a = wp.position || [0, 0, 0]; return new THREE.Vector3(a[0], a[1], a[2]); });
+  let wcurve = null;
+  if (wpts.length >= 2) {
+    const closed = !!wt.closed || !!wt.loop;
+    if (wt.smooth !== false) {
+      wcurve = new THREE.CatmullRomCurve3(wpts, closed, 'centripetal');
+    } else {
+      const cp = new THREE.CurvePath();
+      const seq = closed ? wpts.concat([wpts[0]]) : wpts;
+      for (let i = 0; i < seq.length - 1; i++) cp.add(new THREE.LineCurve3(seq[i], seq[i + 1]));
+      wcurve = cp;
+    }
+  }
+  const autoRot = get('camera.autoRotate', true);
+  const dur = Math.max(0.1, wt.duration || 12);
+  // Segment table for per-waypoint control.
+  const wpField = (p, k, fb) => { if (!p) return fb; const v = p[k]; return (v == null ? fb : v); };
+  // Per-waypoint target with inheritance — see studio walkPath.ts:resolveTarget.
+  const resolveTgt = (idx) => {
+    const direct = wpRaw[idx] && wpRaw[idx].target;
+    if (direct != null) return direct;
+    for (let i = idx - 1; i >= 0; i--) { const t = wpRaw[i] && wpRaw[i].target; if (t != null) return t; }
+    for (let i = idx + 1; i < wpRaw.length; i++) { const t = wpRaw[i] && wpRaw[i].target; if (t != null) return t; }
+    return wt.target || [0, 0, 0];
+  };
+  // Smoothed target curve through every waypoint's effective target. Sampled
+  // by the playback loop so aim:'target' transitions are continuous.
+  let tCurve = null;
+  if (wpts.length >= 2) {
+    const tgPts = wpRaw.map((_, i) => { const t = resolveTgt(i); return new THREE.Vector3(t[0], t[1], t[2]); });
+    tCurve = new THREE.CatmullRomCurve3(tgPts, !!wt.loop, 'centripetal');
+  }
+  // Shortest-arc slerp for unit direction vectors. Matches studio
+  // walkPath.ts:slerpDir.
+  const slerpDir = (a, b, t) => {
+    const an = a.clone().normalize(), bn = b.clone().normalize();
+    let dot = an.dot(bn), bU = bn;
+    if (dot < 0) { bU = bn.clone().negate(); dot = -dot; }
+    dot = Math.min(1, Math.max(-1, dot));
+    if (dot > 0.9995) return an.clone().lerp(bU, t).normalize();
+    const th = Math.acos(dot), s = Math.sin(th);
+    return an.clone().multiplyScalar(Math.sin((1 - t) * th) / s)
+      .add(bU.clone().multiplyScalar(Math.sin(t * th) / s)).normalize();
+  };
+  const buildSegs = () => {
+    const segs = []; if (wpRaw.length < 2) return { segs, total: 0 };
+    const closed = !!wt.closed || !!wt.loop;
+    const seqIdx = []; for (let i = 0; i < wpRaw.length - 1; i++) seqIdx.push(i);
+    if (closed) seqIdx.push(wpRaw.length - 1);
+    const chord = seqIdx.map((i) => wpts[i].distanceTo(wpts[(i + 1) % wpts.length]));
+    const totalChord = chord.reduce((s, x) => s + x, 0) || 1;
+    const defDur = (i) => Math.max(0.01, dur * (chord[i] / totalChord));
+    const prerollD = wpField(wpRaw[0], 'dwell', 0);
+    let timeC = 0, uC = 0;
+    for (let si = 0; si < seqIdx.length; si++) {
+      const fi = seqIdx[si], ti = (fi + 1) % wpts.length;
+      const fwp = wpRaw[fi], twp = wpRaw[ti];
+      const segD = wpField(twp, 'duration', defDur(si));
+      const dA = wpField(twp, 'dwell', 0);
+      const dB = si === 0 ? prerollD : 0;
+      const startT = timeC, travelS = startT + dB, travelE = travelS + segD, endT = travelE + dA;
+      const uS = uC, uE = Math.min(1, uC + chord[si] / totalChord);
+      // Baked absolute camera Y per endpoint (export-time capture so the viewer
+      // camera Y exactly matches studio dots). Falls back to position.y + eyeHeight.
+      const bakedFromY = (fwp && fwp.bakedCameraY != null) ? fwp.bakedCameraY : (wpts[fi].y + wpField(fwp, 'eyeHeight', wt.eyeHeight || 0));
+      const bakedToY = (twp && twp.bakedCameraY != null) ? twp.bakedCameraY : (wpts[ti].y + wpField(twp, 'eyeHeight', wt.eyeHeight || 0));
+      segs.push({
+        startTime: startT, endTime: endT,
+        travelStart: travelS, travelEnd: travelE,
+        uStart: uS, uEnd: uE,
+        easing: wpField(twp, 'easing', !!wt.easing),
+        fromBakedY: bakedFromY, toBakedY: bakedToY,
+        fromEyeH: wpField(fwp, 'eyeHeight', wt.eyeHeight || 0),
+        toEyeH: wpField(twp, 'eyeHeight', wt.eyeHeight || 0),
+        fromAim: wpField(fwp, 'aim', wt.aim || 'forward'),
+        toAim: wpField(twp, 'aim', wt.aim || 'forward'),
+        fromTarget: resolveTgt(fi),
+        toTarget: resolveTgt(ti),
+      });
+      timeC = endT; uC = uE;
+    }
+    return { segs, total: timeC };
+  };
+  const segData = buildSegs();
+  const wtTotal = segData.total || dur;
+  const sampleSeg = (wallT) => {
+    const sgs = segData.segs; if (!sgs.length) return null;
+    let seg = sgs[sgs.length - 1];
+    for (let i = 0; i < sgs.length; i++) { if (wallT < sgs[i].endTime) { seg = sgs[i]; break; } }
+    // Return both endpoint aim modes + the eased segment progress (segE) so
+    // sampleLook below can slerp between the two look-vectors per-frame.
+    let u, eyeH, segE, bakedY;
+    if (wallT < seg.travelStart) { u = seg.uStart; eyeH = seg.fromEyeH; bakedY = seg.fromBakedY; segE = 0; }
+    else if (wallT >= seg.travelEnd) { u = seg.uEnd; eyeH = seg.toEyeH; bakedY = seg.toBakedY; segE = 1; }
+    else {
+      const ld = seg.travelEnd - seg.travelStart;
+      const local = ld > 0 ? (wallT - seg.travelStart) / ld : 1;
+      segE = seg.easing ? local * local * (3 - 2 * local) : local;
+      u = seg.uStart + (seg.uEnd - seg.uStart) * segE;
+      eyeH = seg.fromEyeH + (seg.toEyeH - seg.fromEyeH) * segE;
+      bakedY = seg.fromBakedY + (seg.toBakedY - seg.fromBakedY) * segE;
+    }
+    const fRot = (wpRaw[seg.fromIdx] && wpRaw[seg.fromIdx].rotation) || [0, 0, 0];
+    const tRot = (wpRaw[seg.toIdx] && wpRaw[seg.toIdx].rotation) || [0, 0, 0];
+    const rx = fRot[0] + (tRot[0] - fRot[0]) * segE;
+    const ry = fRot[1] + (tRot[1] - fRot[1]) * segE;
+    const rz = fRot[2] + (tRot[2] - fRot[2]) * segE;
+    return { u, eyeH, bakedY, segE, fromAim: seg.fromAim, toAim: seg.toAim, rx, ry, rz };
+  };
+  // Final per-frame look direction: slerp between fromAim and toAim using the
+  // segment's eased progress; sample the smoothed target curve at the path
+  // parameter so 'target' transitions are continuous across waypoints. The
+  // sampled target Y is lifted by samp.eyeH so a floor-level target produces
+  // a HORIZONTAL gaze when the camera also sits at floor + eyeH.
+  const sampleLook = (samp, pos, param) => {
+    const tangent = wcurve.getTangentAt(Math.min(1, Math.max(0, param))).clone().normalize();
+    if (wt.reverse) tangent.negate();
+    let toTgt;
+    if (tCurve) {
+      const tp = tCurve.getPointAt(Math.min(1, Math.max(0, param))).clone();
+      tp.y += samp.eyeH;
+      toTgt = tp.sub(pos);
+      if (toTgt.lengthSq() < 1e-8) toTgt = tangent.clone();
+      else toTgt.normalize();
+    } else toTgt = tangent.clone();
+    const fromDir = samp.fromAim === 'target' ? toTgt : tangent;
+    const toDir   = samp.toAim   === 'target' ? toTgt : tangent;
+    return slerpDir(fromDir, toDir, Math.min(1, Math.max(0, samp.segE)));
+  };
+  let playing = false, startT = 0, wasPlaying = false;
+  let paused = false, pauseStart = 0, pausedSeeded = false;
+  let yaw = 0, pitch = 0, dragging = false, lastX = 0, lastY = 0;
+  const el = renderer.domElement;
+  el.addEventListener('pointerdown', (e) => { if (!playing || paused) return; dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  addEventListener('pointermove', (e) => {
+    if (!playing || paused || !dragging) return;
+    yaw -= (e.clientX - lastX) * 0.005;
+    pitch = Math.min(Math.max(pitch - (e.clientY - lastY) * 0.005, -1.2), 1.2);
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  addEventListener('pointerup', () => { dragging = false; });
+
+  const btn = document.getElementById('play');
+  if (wcurve) {
+    btn.style.display = 'block';
+    btn.onclick = () => {
+      playing = !playing;
+      if (playing) { startT = performance.now() / 1000; yaw = 0; pitch = 0; paused = false; pausedSeeded = false; }
+      btn.textContent = playing ? '⏸ Stop' : '▶ Walkthrough';
+    };
+    if (wt.autoplay) { playing = true; startT = performance.now() / 1000; btn.textContent = '⏸ Stop'; }
+  }
+
+  // F toggles fullscreen and hides the overlay UI for a clean view.
+  addEventListener('keydown', (e) => {
+    if (e.key && e.key.toLowerCase() === 'f') {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+      else document.exitFullscreen();
+    }
+    if (playing && (e.key === 'Escape' || e.key === ' ')) {
+      e.preventDefault();
+      playing = false;
+      if (btn) btn.textContent = '▶ Walkthrough';
+    }
+    if (playing && e.key.toLowerCase() === 'p') {
+      e.preventDefault();
+      if (!paused) { paused = true; pauseStart = performance.now() / 1000; }
+      else { paused = false; startT += performance.now() / 1000 - pauseStart; yaw = 0; pitch = 0; pausedSeeded = false; }
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const fs = !!document.fullscreenElement;
+    const hint = document.getElementById('hint');
+    if (hint) hint.style.display = fs ? 'none' : '';
+    if (btn && wcurve) btn.style.display = fs ? 'none' : 'block';
+  });
+
+  const UP = new THREE.Vector3(0, 1, 0);
+  renderer.setAnimationLoop(() => {
+    if (playing && wcurve) {
+      if (paused) {
+        if (!pausedSeeded) {
+          const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
+          controls.target.copy(camera.position).add(fwd.multiplyScalar(size * 0.1));
+          pausedSeeded = true;
+        }
+        controls.enabled = true; controls.autoRotate = false; controls.update();
+      } else {
+        pausedSeeded = false;
+        let wallT = (performance.now() / 1000 - startT);
+        if (wallT >= wtTotal) {
+          if (wt.loop) { wallT = wtTotal === 0 ? 0 : wallT % wtTotal; startT = performance.now() / 1000; }
+          else { wallT = wtTotal; playing = false; btn.textContent = '▶ Walkthrough'; }
+        }
+        const samp = sampleSeg(wallT);
+        if (samp) {
+          const param = wt.reverse ? 1 - samp.u : samp.u;
+          const posXZ = wcurve.getPointAt(param);
+          // Prefer the baked camera Y captured at export time (exactly matches
+          // the studio's path-line dot Y). Falls back to legacy curveY + eyeH.
+          const camY = (samp.bakedY != null) ? samp.bakedY : (posXZ.y + samp.eyeH);
+          const pos = new THREE.Vector3(posXZ.x, camY, posXZ.z);
+          const base = sampleLook(samp, pos, param);
+          const dir = base.clone().applyAxisAngle(UP, (samp.ry || 0) + yaw);
+          const right = new THREE.Vector3().crossVectors(dir, UP).normalize();
+          if (right.lengthSq() > 1e-6) dir.applyAxisAngle(right, (samp.rx || 0) + pitch);
+          const fwd = new THREE.Vector3().crossVectors(right, UP).normalize();
+          if (fwd.lengthSq() > 1e-6 && Math.abs(samp.rz || 0) > 0.0001) dir.applyAxisAngle(fwd, samp.rz || 0);
+          camera.position.copy(pos);
+          camera.lookAt(pos.clone().add(dir));
+        }
+        controls.enabled = false; controls.autoRotate = false;
+      }
+      wasPlaying = true;
+    } else {
+      if (wasPlaying) {
+        const fwd = new THREE.Vector3(); camera.getWorldDirection(fwd);
+        controls.target.copy(camera.position).add(fwd.multiplyScalar(size * 0.1));
+        wasPlaying = false;
+      }
+      controls.enabled = true; controls.autoRotate = autoRot;
+      controls.update();
+    }
+    composer.render();
+  });
+}
+main().catch((e) => { document.getElementById('hint').textContent = 'Error: ' + e.message; });
+</script>
+</body>
+</html>

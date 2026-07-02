@@ -1,0 +1,342 @@
+{
+  "version": 1,
+  "model": "model.glb",
+  "viewerTitle": "",
+  "environment": {
+    "preset": "studio",
+    "intensity": 0.15,
+    "background": {
+      "mode": "color",
+      "color": "#1E1E1C",
+      "gradient": {
+        "topColor": "#1a1a2e",
+        "bottomColor": "#4a0e8f",
+        "midColor": "#16213e",
+        "useMid": false,
+        "gradientMode": "linear"
+      }
+    }
+  },
+  "lights": {
+    "ambientIntensity": 0.3,
+    "key": {
+      "enabled": true,
+      "intensity": 3.7,
+      "azimuth": 45,
+      "elevation": 60,
+      "color": "#ffffff"
+    },
+    "rim": {
+      "enabled": true,
+      "intensity": 0.6,
+      "color": "#c8d8ff"
+    }
+  },
+  "tone": {
+    "mapping": "ACESFilmic",
+    "exposure": 1,
+    "brightness": 0,
+    "contrast": 0,
+    "saturation": 0,
+    "hue": 0,
+    "temperature": 0,
+    "tint": 0
+  },
+  "postfx": {
+    "bloom": {
+      "enabled": true,
+      "intensity": 0.5,
+      "threshold": 0.85,
+      "radius": 0.4
+    },
+    "chromaticAberration": {
+      "enabled": false,
+      "offset": 0.0004
+    },
+    "vignette": {
+      "enabled": false,
+      "darkness": 0.5,
+      "offset": 0.3
+    },
+    "grain": {
+      "enabled": true,
+      "intensity": 0.01
+    },
+    "tiltShift": {
+      "enabled": false,
+      "center": 0.5,
+      "width": 0.5,
+      "strength": 0.5
+    },
+    "motionBlur": {
+      "enabled": false,
+      "strength": 0.5,
+      "centerX": 0.5,
+      "centerY": 0.5
+    },
+    "ssao": {
+      "enabled": false,
+      "intensity": 2,
+      "radius": 0.2,
+      "bias": 0.02
+    },
+    "splitToning": {
+      "enabled": false,
+      "shadowColor": "#1a3050",
+      "highlightColor": "#ffe8c0",
+      "balance": 0
+    },
+    "depthFog": {
+      "enabled": false,
+      "color": "#c8d8e8",
+      "near": 2,
+      "far": 20,
+      "density": 0.15
+    },
+    "celShade": {
+      "enabled": false,
+      "bands": 4,
+      "outlineEnabled": true,
+      "outlineThickness": 1,
+      "outlineColor": "#000000"
+    },
+    "scanlines": {
+      "enabled": false,
+      "intensity": 0.25,
+      "count": 400
+    }
+  },
+  "materials": {},
+  "transform": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "rotation": [
+      0,
+      0,
+      0
+    ],
+    "scale": [
+      1,
+      1,
+      1
+    ],
+    "pivot": [
+      0,
+      0,
+      0
+    ]
+  },
+  "camera": {
+    "autoRotate": false,
+    "autoRotateSpeed": 1,
+    "fov": 53.13,
+    "projection": "perspective",
+    "dof": {
+      "enabled": false,
+      "focusDistance": 5,
+      "focusRange": 2,
+      "bokehScale": 2,
+      "blades": 6,
+      "chromaticAb": 0.1
+    },
+    "initialOrbit": {
+      "azimuth": 45,
+      "polar": 65,
+      "distance": null
+    }
+  },
+  "embed": {
+    "scrollDriven": false,
+    "iframeHeight": 2000
+  },
+  "viewport": {
+    "grid": {
+      "enabled": false,
+      "cellSize": 1,
+      "sectionSize": 10,
+      "fadeDistance": 30,
+      "showAxes": true,
+      "cellColor": "#3a3b40",
+      "sectionColor": "#5c5d65"
+    }
+  },
+  "walkthrough": {
+    "enabled": true,
+    "points": [
+      {
+        "position": [
+          0.11596008431828547,
+          -0.8009797475478558,
+          3.570023757515951
+        ],
+        "aim": "target",
+        "target": [
+          0.10049288741754919,
+          -0.45218903051303755,
+          2.0173619375427094
+        ],
+        "rotation": [
+          -0.2122246436990282,
+          -0.01957287930529142,
+          -0.12457347731935976
+        ],
+        "bakedCameraY": -0.5009797475478559
+      },
+      {
+        "position": [
+          2.0046138223528485,
+          -1.2182432287762301,
+          2.865989407244685
+        ],
+        "target": [
+          0.8243392662618352,
+          -0.42386011967298654,
+          2.0173619375427094
+        ],
+        "aim": "target",
+        "rotation": [
+          0,
+          -0.505954944923445,
+          0
+        ],
+        "easing": true,
+        "bakedCameraY": -0.9182432287762301
+      },
+      {
+        "position": [
+          2.1763220663616756,
+          -1.163259641309317,
+          1.2236866816819856
+        ],
+        "aim": "target",
+        "target": [
+          0.9616907604082936,
+          -0.706965379679878,
+          1.4498799248302163
+        ],
+        "bakedCameraY": -0.863259641309317
+      },
+      {
+        "position": [
+          2.3754258434127,
+          -0.6205908817697622,
+          -1.23977031442221
+        ],
+        "aim": "target",
+        "target": [
+          0.6749481735758665,
+          -0.017322156643447495,
+          -2.2223172291516073
+        ],
+        "bakedCameraY": -0.3205908817697622
+      },
+      {
+        "position": [
+          1.3093673649649138,
+          -0.38955359249829513,
+          -2.635733472258587
+        ],
+        "bakedCameraY": -0.08955359249829514
+      },
+      {
+        "position": [
+          -0.7172710875168975,
+          -1.163259641309318,
+          -3.034069961870814
+        ],
+        "aim": "target",
+        "target": [
+          -0.442892021555892,
+          -0.42386011967298654,
+          -2.1647241371237103
+        ],
+        "bakedCameraY": -0.8632596413093179
+      },
+      {
+        "position": [
+          -2.0563298898885893,
+          -0.5619957037762898,
+          -1.7100952953831703
+        ],
+        "aim": "target",
+        "target": [
+          -0.7502391998072542,
+          -0.7508369317026125,
+          1.2794996060185593
+        ],
+        "bakedCameraY": -0.26199570377628983
+      },
+      {
+        "position": [
+          -1.765207316495037,
+          -1.163259641309317,
+          0.4843177764854083
+        ],
+        "bakedCameraY": -0.863259641309317
+      },
+      {
+        "position": [
+          -1.5039467996866027,
+          -1.1632596413093192,
+          2.489467481537975
+        ],
+        "aim": "target",
+        "target": [
+          -0.6629276629141851,
+          -0.3827329203287042,
+          1.9561712408666416
+        ],
+        "bakedCameraY": -0.8632596413093192
+      },
+      {
+        "position": [
+          0.1755977177335685,
+          -1.071752728318357,
+          3.845102969710328
+        ],
+        "aim": "target",
+        "target": [
+          -0.051692672997758926,
+          -0.3827329203287042,
+          2.311514873717301
+        ],
+        "rotation": [
+          0,
+          0.024456918510212165,
+          0
+        ],
+        "bakedCameraY": -0.771752728318357
+      }
+    ],
+    "smooth": true,
+    "closed": false,
+    "loop": false,
+    "reverse": false,
+    "aim": "target",
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "eyeHeight": 0.3,
+    "duration": 46,
+    "easing": false,
+    "autoplay": false,
+    "pathColor": "#ffffff"
+  },
+  "pointCloud": {
+    "enabled": false,
+    "hideModel": false,
+    "wireframe": false,
+    "pointSize": 0.02,
+    "density": 0.5,
+    "displacement": 0,
+    "noiseScale": 2,
+    "noiseSpeed": 0,
+    "color": "#4f8cff"
+  },
+  "annotations": []
+}
